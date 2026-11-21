@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from intelligent_portfolio_construction_engine.config.setting import Settings
 from intelligent_portfolio_construction_engine.forecasting.dataset_analyzer import (
     DatasetAnalyzer,
 )
@@ -20,15 +21,22 @@ from intelligent_portfolio_construction_engine.models.forecasting_dataset_analys
 class ForecastingDatasetPipeline:
     def __init__(
         self,
-        horizon_weeks: int = 4,
-        expected_interval: str | pd.Timedelta = "7D",
+        forecast_horizon_months: int,
+        expected_interval: str | pd.Timedelta | None = None,
         output_dir: str | Path = "artifacts/forecasting/dataset_analysis",
     ) -> None:
+        if expected_interval is None:
+            expected_interval = Settings.get_behavioral_expected_interval()
+
+        self.forecast_horizon_months = forecast_horizon_months
+
         self.dataset_builder = ForecastingDatasetBuilder(
-            horizon_weeks=horizon_weeks,
+            forecast_horizon_months=forecast_horizon_months,
             expected_interval=expected_interval,
         )
+
         self.dataset_analyzer = DatasetAnalyzer()
+
         self.dataset_reporter = DatasetReporter(
             output_dir=output_dir,
         )

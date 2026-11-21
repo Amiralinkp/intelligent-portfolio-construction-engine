@@ -5,6 +5,7 @@ from typing import Protocol, Self
 import numpy as np
 import pandas as pd
 
+from intelligent_portfolio_construction_engine.config.setting import Settings
 from intelligent_portfolio_construction_engine.forecasting.evaluation.classification_evaluator import (
     ClassificationEvaluator,
 )
@@ -37,7 +38,10 @@ class EvaluationPipeline:
     REQUIRED_DATASET_COLUMNS = {
         "symbol",
         "snapshot_date",
+        "forecast_target_date",
         "target_date",
+        "forecast_horizon_months",
+        "actual_horizon_days",
         "cluster_id",
         "target_cluster_id",
     }
@@ -45,7 +49,16 @@ class EvaluationPipeline:
     def __init__(
         self,
         evaluator: ClassificationEvaluator | None = None,
+        expected_interval: str | pd.Timedelta | None = None,
     ) -> None:
+        if expected_interval is None:
+            expected_interval = Settings.get_behavioral_expected_interval()
+
+        self.expected_interval = pd.Timedelta(expected_interval)
+
+        if self.expected_interval <= pd.Timedelta(0):
+            raise ValueError("Expected interval must be positive.")
+
         self.evaluator = evaluator or ClassificationEvaluator()
 
     def run(
@@ -59,6 +72,7 @@ class EvaluationPipeline:
             training_dataset,
             test_dataset,
             metadata,
+            expected_interval=self.expected_interval,
         )
 
         model.fit(training_dataset)
@@ -93,7 +107,12 @@ class EvaluationPipeline:
             {
                 "symbol": test["symbol"],
                 "snapshot_date": test["snapshot_date"],
+                "forecast_target_date": test["forecast_target_date"],
                 "target_date": test["target_date"],
+                "forecast_horizon_months": test[
+                    "forecast_horizon_months"
+                ],
+                "actual_horizon_days": test["actual_horizon_days"],
                 "current_cluster_id": test["cluster_id"],
                 "actual_cluster_id": actual,
                 "predicted_cluster_id": predicted,
@@ -144,15 +163,24 @@ class EvaluationPipeline:
         training_dataset: pd.DataFrame,
         test_dataset: pd.DataFrame,
         metadata: EvaluationRunMetadata,
+        expected_interval: pd.Timedelta | None = None,
     ) -> None:
         if (
-            not isinstance(metadata.forecast_horizon_weeks, int)
-            or isinstance(metadata.forecast_horizon_weeks, bool)
-            or metadata.forecast_horizon_weeks < 1
+            not isinstance(metadata.forecast_horizon_months, int)
+            or isinstance(metadata.forecast_horizon_months, bool)
+            or metadata.forecast_horizon_months < 1
         ):
             raise ValueError(
                 "Forecast horizon must be a positive integer."
             )
+
+        if expected_interval is None:
+            expected_interval = pd.Timedelta(
+                Settings.get_behavioral_expected_interval()
+            )
+
+        if expected_interval <= pd.Timedelta(0):
+            raise ValueError("Expected interval must be positive.")
 
         for name, dataset in (
             ("Training", training_dataset),
@@ -184,8 +212,26 @@ class EvaluationPipeline:
                     f"{name} dataset contains missing required values."
                 )
 
+            horizons = pd.to_numeric(
+                dataset["forecast_horizon_months"],
+                errors="raise",
+            )
+
+            if not horizons.eq(
+                metadata.forecast_horizon_months
+            ).all():
+                raise ValueError(
+                    f"{name} dataset does not match the metadata "
+                    "forecast horizon."
+                )
+
             snapshot_dates = pd.to_datetime(
                 dataset["snapshot_date"],
+                errors="raise",
+            )
+
+            forecast_target_dates = pd.to_datetime(
+                dataset["forecast_target_date"],
                 errors="raise",
             )
 
@@ -194,26 +240,59 @@ class EvaluationPipeline:
                 errors="raise",
             )
 
-            if snapshot_dates.isna().any() or target_dates.isna().any():
+            if (
+                snapshot_dates.isna().any()
+                or forecast_target_dates.isna().any()
+                or target_dates.isna().any()
+            ):
                 raise ValueError(
                     f"{name} dataset contains invalid dates."
                 )
 
-            if (target_dates <= snapshot_dates).any():
-                raise ValueError(
-                    f"{name} dataset contains invalid target dates."
-                )
-
-            expected_duration = pd.Timedelta(
-                weeks=metadata.forecast_horizon_weeks
+            expected_forecast_dates = snapshot_dates + pd.DateOffset(
+                months=metadata.forecast_horizon_months
             )
 
-            actual_durations = target_dates - snapshot_dates
-
-            if not actual_durations.eq(expected_duration).all():
+            if not forecast_target_dates.reset_index(drop=True).equals(
+                expected_forecast_dates.reset_index(drop=True)
+            ):
                 raise ValueError(
                     f"{name} dataset does not match the configured "
                     "forecast horizon."
+                )
+
+            if (target_dates < forecast_target_dates).any():
+                raise ValueError(
+                    f"{name} dataset contains target dates before "
+                    "the theoretical forecast date."
+                )
+
+            target_date_deviations = (
+                target_dates - forecast_target_dates
+            )
+
+            if (target_date_deviations > expected_interval).any():
+                raise ValueError(
+                    f"{name} dataset contains target dates outside "
+                    "the expected snapshot interval."
+                )
+
+            actual_durations = (
+                target_dates - snapshot_dates
+            ).dt.days
+
+            recorded_durations = pd.to_numeric(
+                dataset["actual_horizon_days"],
+                errors="raise",
+            )
+
+            if not np.array_equal(
+                actual_durations.to_numpy(),
+                recorded_durations.to_numpy(),
+            ):
+                raise ValueError(
+                    f"{name} dataset contains inconsistent "
+                    "actual horizon durations."
                 )
 
         training_target_end = pd.to_datetime(

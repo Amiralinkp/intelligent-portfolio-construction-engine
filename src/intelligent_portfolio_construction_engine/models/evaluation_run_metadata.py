@@ -10,7 +10,7 @@ class EvaluationRunMetadata:
     model_name: str
     model_version: str
     investment_horizon: str
-    forecast_horizon_weeks: int
+    forecast_horizon_months: int
     dataset_version: str
     training_start_date: datetime
     training_end_date: datetime
@@ -35,9 +35,9 @@ class EvaluationRunMetadata:
                 )
 
         if (
-            not isinstance(self.forecast_horizon_weeks, int)
-            or isinstance(self.forecast_horizon_weeks, bool)
-            or self.forecast_horizon_weeks < 1
+            not isinstance(self.forecast_horizon_months, int)
+            or isinstance(self.forecast_horizon_months, bool)
+            or self.forecast_horizon_months < 1
         ):
             raise ValueError(
                 "Forecast horizon must be a positive integer."

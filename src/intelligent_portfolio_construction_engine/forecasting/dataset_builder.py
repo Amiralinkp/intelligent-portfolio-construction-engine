@@ -16,7 +16,10 @@ FEATURE_COLUMNS = [
 METADATA_COLUMNS = [
     "symbol",
     "snapshot_date",
+    "forecast_target_date",
     "target_date",
+    "forecast_horizon_months",
+    "actual_horizon_days",
     "model_version",
     "target_model_version",
 ]
@@ -32,22 +35,26 @@ DATASET_COLUMNS = [
 class ForecastingDatasetBuilder:
     def __init__(
         self,
-        horizon_weeks: int = 4,
+        forecast_horizon_months: int,
         expected_interval: str | pd.Timedelta = "7D",
     ) -> None:
         if (
-            not isinstance(horizon_weeks, int)
-            or isinstance(horizon_weeks, bool)
-            or horizon_weeks < 1
+            not isinstance(forecast_horizon_months, int)
+            or isinstance(forecast_horizon_months, bool)
+            or forecast_horizon_months < 1
         ):
-            raise ValueError("Horizon must be a positive integer.")
+            raise ValueError(
+                "Forecast horizon must be a positive integer."
+            )
 
         interval = pd.Timedelta(expected_interval)
 
         if interval <= pd.Timedelta(0):
-            raise ValueError("Expected interval must be positive.")
+            raise ValueError(
+                "Expected interval must be positive."
+            )
 
-        self.horizon = horizon_weeks
+        self.forecast_horizon_months = forecast_horizon_months
         self.expected_interval = interval
 
     def build(
@@ -59,22 +66,53 @@ class ForecastingDatasetBuilder:
         records = []
 
         for symbol, asset_history in history.groupby("symbol"):
-            asset_history = asset_history.set_index("snapshot_date")
+            asset_history = asset_history.set_index(
+                "snapshot_date"
+            )
 
-            available_dates = set(asset_history.index)
+            snapshot_dates = asset_history.index
 
             for snapshot_date, source in asset_history.iterrows():
-                target_date = (
+                forecast_target_date = (
                     snapshot_date
-                    + self.horizon * self.expected_interval
+                    + pd.DateOffset(
+                        months=self.forecast_horizon_months
+                    )
                 )
 
-                required_dates = {
-                    snapshot_date + step * self.expected_interval
-                    for step in range(1, self.horizon + 1)
-                }
+                target_position = snapshot_dates.searchsorted(
+                    forecast_target_date,
+                    side="left",
+                )
 
-                if not required_dates.issubset(available_dates):
+                if target_position >= len(snapshot_dates):
+                    continue
+
+                target_date = snapshot_dates[target_position]
+
+                if (
+                    target_date - forecast_target_date
+                    > self.expected_interval
+                ):
+                    continue
+
+                source_position = snapshot_dates.get_loc(
+                    snapshot_date
+                )
+
+                date_gaps = (
+                    snapshot_dates[
+                        source_position + 1 : target_position + 1
+                    ]
+                    - snapshot_dates[
+                        source_position : target_position
+                    ]
+                )
+
+                if (
+                    len(date_gaps) == 0
+                    or (date_gaps > self.expected_interval).any()
+                ):
                     continue
 
                 target = asset_history.loc[target_date]
@@ -82,7 +120,14 @@ class ForecastingDatasetBuilder:
                 record = {
                     "symbol": symbol,
                     "snapshot_date": snapshot_date,
+                    "forecast_target_date": forecast_target_date,
                     "target_date": target_date,
+                    "forecast_horizon_months": (
+                        self.forecast_horizon_months
+                    ),
+                    "actual_horizon_days": (
+                        target_date - snapshot_date
+                    ).total_seconds() / 86400,
                     "model_version": source["model_version"],
                     "target_model_version": target["model_version"],
                     "cluster_id": source["cluster_id"],
@@ -108,14 +153,15 @@ class ForecastingDatasetBuilder:
         behavioral_history: pd.DataFrame,
     ) -> pd.DataFrame:
         required_columns = {
-            *METADATA_COLUMNS[:2],
+            "symbol",
+            "snapshot_date",
             "model_version",
             "cluster_id",
             *FEATURE_COLUMNS,
         }
 
-        missing_columns = required_columns - set(
-            behavioral_history.columns
+        missing_columns = (
+            required_columns - set(behavioral_history.columns)
         )
 
         if missing_columns:
@@ -130,16 +176,29 @@ class ForecastingDatasetBuilder:
         )
 
         if history["snapshot_date"].isna().any():
-            raise ValueError("Snapshot dates cannot be missing.")
+            raise ValueError(
+                "Snapshot dates cannot be missing."
+            )
+
+        if history["snapshot_date"].dt.tz is not None:
+            raise ValueError(
+                "Snapshot dates must use timezone-naive timestamps."
+            )
 
         if history["symbol"].isna().any():
-            raise ValueError("Asset symbols cannot be missing.")
+            raise ValueError(
+                "Asset symbols cannot be missing."
+            )
 
         if history["model_version"].isna().any():
-            raise ValueError("Model versions cannot be missing.")
+            raise ValueError(
+                "Model versions cannot be missing."
+            )
 
         if history["cluster_id"].isna().any():
-            raise ValueError("Cluster IDs cannot be missing.")
+            raise ValueError(
+                "Cluster IDs cannot be missing."
+            )
 
         if history.duplicated(
             ["symbol", "snapshot_date"]

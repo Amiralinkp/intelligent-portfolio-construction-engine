@@ -10,7 +10,7 @@ from intelligent_portfolio_construction_engine.forecasting.forecasting_dataset_p
 
 
 def create_behavioral_history(
-    periods: int = 40,
+    periods: int = 100,
 ) -> pd.DataFrame:
     dates = pd.date_range(
         start="2024-01-01",
@@ -43,20 +43,28 @@ def create_behavioral_history(
     return pd.DataFrame(records)
 
 
+def test_pipeline_uses_settings_frequency_by_default():
+    pipeline = ForecastingDatasetPipeline(
+        forecast_horizon_months=3,
+    )
+
+    assert pipeline.dataset_builder.expected_interval == pd.Timedelta("7D")
+
+
 def test_pipeline_generates_dataset_analysis_and_report(
     tmp_path,
 ) -> None:
     history = create_behavioral_history()
 
     pipeline = ForecastingDatasetPipeline(
-        horizon_weeks=4,
+        forecast_horizon_months=3,
         output_dir=tmp_path,
     )
 
     dataset, analysis, report_path = pipeline.run(history)
 
     assert not dataset.empty
-    assert len(dataset) == 5 * (40 - 4)
+    assert dataset["forecast_horizon_months"].eq(3).all()
 
     assert analysis.dataset_summary["sample_count"] == len(dataset)
 
@@ -72,6 +80,7 @@ def test_pipeline_preserves_source_behavioral_history(
     original = history.copy(deep=True)
 
     pipeline = ForecastingDatasetPipeline(
+        forecast_horizon_months=3,
         output_dir=tmp_path,
     )
 
@@ -86,6 +95,7 @@ def test_pipeline_creates_independent_reports_for_each_run(
     history = create_behavioral_history()
 
     pipeline = ForecastingDatasetPipeline(
+        forecast_horizon_months=3,
         output_dir=tmp_path,
     )
 
@@ -103,14 +113,20 @@ def test_pipeline_respects_custom_forecast_horizon(
     history = create_behavioral_history()
 
     pipeline = ForecastingDatasetPipeline(
-        horizon_weeks=8,
+        forecast_horizon_months=6,
         output_dir=tmp_path,
     )
 
     dataset, _, _ = pipeline.run(history)
 
-    assert len(dataset) == 5 * (40 - 8)
+    assert not dataset.empty
+    assert dataset["forecast_horizon_months"].eq(6).all()
+
+    expected_dates = (
+        dataset["snapshot_date"] + pd.DateOffset(months=6)
+    )
 
     assert (
-        dataset["target_date"] - dataset["snapshot_date"]
-    ).eq(pd.Timedelta(weeks=8)).all()
+        dataset["forecast_target_date"].reset_index(drop=True)
+        .equals(expected_dates.reset_index(drop=True))
+    )

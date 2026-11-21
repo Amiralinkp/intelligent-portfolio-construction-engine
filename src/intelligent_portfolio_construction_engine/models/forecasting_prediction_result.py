@@ -1,7 +1,8 @@
+
 from dataclasses import dataclass
 
 import pandas as pd
-from pandas.api.types import is_bool_dtype
+from pandas.api.types import is_bool_dtype, is_numeric_dtype
 
 
 @dataclass(frozen=True)
@@ -17,7 +18,10 @@ class ForecastingPredictionResult:
         required_columns = {
             "symbol",
             "snapshot_date",
+            "forecast_target_date",
             "target_date",
+            "forecast_horizon_months",
+            "actual_horizon_days",
             "current_cluster_id",
             "actual_cluster_id",
             "predicted_cluster_id",
@@ -42,6 +46,32 @@ class ForecastingPredictionResult:
         if not is_bool_dtype(self.predictions["is_correct"]):
             raise TypeError(
                 "The is_correct column must contain boolean values."
+            )
+
+        if not is_numeric_dtype(
+            self.predictions["forecast_horizon_months"]
+        ):
+            raise TypeError(
+                "Forecast horizon months must be numeric."
+            )
+
+        if (
+            self.predictions["forecast_horizon_months"] <= 0
+        ).any():
+            raise ValueError(
+                "Forecast horizon months must be positive."
+            )
+
+        if not is_numeric_dtype(
+            self.predictions["actual_horizon_days"]
+        ):
+            raise TypeError(
+                "Actual horizon days must be numeric."
+            )
+
+        if (self.predictions["actual_horizon_days"] <= 0).any():
+            raise ValueError(
+                "Actual horizon days must be positive."
             )
 
         expected_correctness = (

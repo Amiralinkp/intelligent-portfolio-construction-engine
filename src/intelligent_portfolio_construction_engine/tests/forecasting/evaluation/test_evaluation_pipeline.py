@@ -26,9 +26,7 @@ class DummyForecastingModel:
         training_dataset: pd.DataFrame,
     ) -> "DummyForecastingModel":
         self.is_fitted = True
-        self.training_symbols = (
-            training_dataset["symbol"].tolist()
-        )
+        self.training_symbols = training_dataset["symbol"].tolist()
         return self
 
     def predict(
@@ -54,18 +52,27 @@ def training_dataset() -> pd.DataFrame:
             "symbol": ["AAPL", "MSFT", "GOOG"],
             "snapshot_date": pd.to_datetime(
                 [
-                    "2024-01-01",
-                    "2024-01-08",
-                    "2024-01-15",
+                    "2023-08-01",
+                    "2023-08-08",
+                    "2023-08-15",
+                ]
+            ),
+            "forecast_target_date": pd.to_datetime(
+                [
+                    "2024-02-01",
+                    "2024-02-08",
+                    "2024-02-15",
                 ]
             ),
             "target_date": pd.to_datetime(
                 [
-                    "2024-01-29",
-                    "2024-02-05",
-                    "2024-02-12",
+                    "2024-02-01",
+                    "2024-02-08",
+                    "2024-02-15",
                 ]
             ),
+            "forecast_horizon_months": [6, 6, 6],
+            "actual_horizon_days": [184, 184, 184],
             "cluster_id": [1, 2, 1],
             "target_cluster_id": [1, 2, 2],
         }
@@ -79,18 +86,27 @@ def test_dataset() -> pd.DataFrame:
             "symbol": ["AAPL", "MSFT", "GOOG"],
             "snapshot_date": pd.to_datetime(
                 [
-                    "2024-03-01",
-                    "2024-03-08",
-                    "2024-03-15",
+                    "2024-02-20",
+                    "2024-02-27",
+                    "2024-03-05",
+                ]
+            ),
+            "forecast_target_date": pd.to_datetime(
+                [
+                    "2024-08-20",
+                    "2024-08-27",
+                    "2024-09-05",
                 ]
             ),
             "target_date": pd.to_datetime(
                 [
-                    "2024-03-29",
-                    "2024-04-05",
-                    "2024-04-12",
+                    "2024-08-20",
+                    "2024-08-27",
+                    "2024-09-05",
                 ]
             ),
+            "forecast_horizon_months": [6, 6, 6],
+            "actual_horizon_days": [182, 182, 184],
             "cluster_id": [1, 2, 1],
             "target_cluster_id": [1, 1, 2],
         },
@@ -105,13 +121,13 @@ def metadata() -> EvaluationRunMetadata:
         model_name="DummyModel",
         model_version="1.0",
         investment_horizon="medium",
-        forecast_horizon_weeks=4,
+        forecast_horizon_months=6,
         dataset_version="test-dataset-001",
-        training_start_date=datetime(2024, 1, 1),
-        training_end_date=datetime(2024, 2, 12),
-        test_start_date=datetime(2024, 3, 1),
-        test_end_date=datetime(2024, 3, 15),
-        evaluation_timestamp=datetime(2024, 4, 20),
+        training_start_date=datetime(2023, 8, 1),
+        training_end_date=datetime(2024, 2, 15),
+        test_start_date=datetime(2024, 2, 20),
+        test_end_date=datetime(2024, 3, 5),
+        evaluation_timestamp=datetime(2024, 9, 20),
         model_configuration={},
     )
 
@@ -184,14 +200,37 @@ def test_pipeline_preserves_prediction_order(
     ]
 
 
+def test_pipeline_preserves_forecast_date_metadata(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    result = EvaluationPipeline().run(
+        DummyForecastingModel(),
+        training_dataset,
+        test_dataset,
+        metadata,
+    )
+
+    predictions = result.prediction_result.predictions
+
+    assert predictions["forecast_target_date"].tolist() == (
+        test_dataset["forecast_target_date"].tolist()
+    )
+    assert predictions["target_date"].tolist() == (
+        test_dataset["target_date"].tolist()
+    )
+    assert predictions["actual_horizon_days"].tolist() == (
+        test_dataset["actual_horizon_days"].tolist()
+    )
+
+
 def test_pipeline_rejects_wrong_prediction_count(
     training_dataset: pd.DataFrame,
     test_dataset: pd.DataFrame,
     metadata: EvaluationRunMetadata,
 ) -> None:
-    model = DummyForecastingModel(
-        predictions=[1, 2],
-    )
+    model = DummyForecastingModel(predictions=[1, 2])
 
     with pytest.raises(ValueError, match="Prediction count"):
         EvaluationPipeline().run(
@@ -248,15 +287,11 @@ def test_pipeline_rejects_overlapping_training_and_test_periods(
 ) -> None:
     overlapping_training = training_dataset.copy()
 
-    overlapping_training.loc[
-        2,
-        "snapshot_date",
-    ] = pd.Timestamp("2024-02-02")
+    overlapping_training.loc[2, "target_date"] = pd.Timestamp(
+        "2024-02-22"
+    )
 
-    overlapping_training.loc[
-        2,
-        "target_date",
-    ] = pd.Timestamp("2024-03-01")
+    overlapping_training.loc[2, "actual_horizon_days"] = 191
 
     with pytest.raises(
         ValueError,
@@ -277,14 +312,125 @@ def test_pipeline_rejects_incorrect_forecast_horizon(
 ) -> None:
     invalid_test = test_dataset.copy()
 
-    invalid_test.loc[
-        10,
-        "target_date",
-    ] = pd.Timestamp("2024-03-22")
+    invalid_test.loc[10, "forecast_target_date"] = pd.Timestamp(
+        "2024-08-21"
+    )
 
     with pytest.raises(
         ValueError,
         match="forecast horizon",
+    ):
+        EvaluationPipeline().run(
+            DummyForecastingModel(),
+            training_dataset,
+            invalid_test,
+            metadata,
+        )
+
+
+def test_pipeline_rejects_target_before_theoretical_date(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    invalid_test = test_dataset.copy()
+
+    invalid_test.loc[10, "target_date"] = pd.Timestamp(
+        "2024-08-19"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="before the theoretical forecast date",
+    ):
+        EvaluationPipeline().run(
+            DummyForecastingModel(),
+            training_dataset,
+            invalid_test,
+            metadata,
+        )
+
+
+def test_pipeline_accepts_target_after_theoretical_date(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    adjusted_test = test_dataset.copy()
+
+    adjusted_test.loc[10, "target_date"] = pd.Timestamp(
+        "2024-08-23"
+    )
+    adjusted_test.loc[10, "actual_horizon_days"] = 185
+
+    result = EvaluationPipeline().run(
+        DummyForecastingModel(),
+        training_dataset,
+        adjusted_test,
+        metadata,
+    )
+
+    assert result.prediction_result.predictions.loc[
+        0, "actual_horizon_days"
+    ] == 185
+
+
+def test_pipeline_rejects_target_outside_expected_interval(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    invalid_test = test_dataset.copy()
+
+    invalid_test.loc[10, "target_date"] = pd.Timestamp(
+        "2024-08-28"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="expected snapshot interval",
+    ):
+        EvaluationPipeline().run(
+            DummyForecastingModel(),
+            training_dataset,
+            invalid_test,
+            metadata,
+        )
+
+
+def test_pipeline_rejects_inconsistent_actual_horizon_days(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    invalid_test = test_dataset.copy()
+
+    invalid_test.loc[10, "actual_horizon_days"] = 999
+
+    with pytest.raises(
+        ValueError,
+        match="actual horizon durations",
+    ):
+        EvaluationPipeline().run(
+            DummyForecastingModel(),
+            training_dataset,
+            invalid_test,
+            metadata,
+        )
+
+
+def test_pipeline_rejects_dataset_horizon_mismatch(
+    training_dataset: pd.DataFrame,
+    test_dataset: pd.DataFrame,
+    metadata: EvaluationRunMetadata,
+) -> None:
+    invalid_test = test_dataset.copy()
+
+    invalid_test["forecast_horizon_months"] = 3
+
+    with pytest.raises(
+        ValueError,
+        match="metadata forecast horizon",
     ):
         EvaluationPipeline().run(
             DummyForecastingModel(),

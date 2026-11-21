@@ -15,7 +15,7 @@ def valid_metadata() -> EvaluationRunMetadata:
         model_name="MarkovBaseline",
         model_version="1.0",
         investment_horizon="medium",
-        forecast_horizon_weeks=4,
+        forecast_horizon_months=6,
         dataset_version="dataset-001",
         training_start_date=datetime(2024, 1, 1),
         training_end_date=datetime(2024, 2, 1),
@@ -30,7 +30,7 @@ def test_valid_metadata_is_accepted(
     valid_metadata: EvaluationRunMetadata,
 ) -> None:
     assert valid_metadata.run_id == "run-001"
-    assert valid_metadata.forecast_horizon_weeks == 4
+    assert valid_metadata.forecast_horizon_months == 6
 
 
 @pytest.mark.parametrize(
@@ -69,7 +69,7 @@ def test_rejects_invalid_forecast_horizon(
         EvaluationRunMetadata(
             **{
                 **valid_metadata.__dict__,
-                "forecast_horizon_weeks": horizon,
+                "forecast_horizon_months": horizon,
             }
         )
 
@@ -132,7 +132,7 @@ def test_accepts_consistent_timezone_aware_dates() -> None:
         model_name="TestModel",
         model_version="1.0",
         investment_horizon="medium",
-        forecast_horizon_weeks=4,
+        forecast_horizon_months=6,
         dataset_version="dataset-utc",
         training_start_date=datetime(2024, 1, 1, tzinfo=utc),
         training_end_date=datetime(2024, 2, 1, tzinfo=utc),
