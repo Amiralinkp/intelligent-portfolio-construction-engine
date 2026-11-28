@@ -27,9 +27,10 @@ class ForecastHorizonConfig:
         ):
             raise ValueError(
                 "Forecast horizons cannot contain duplicates."
-            )@dataclass(frozen=True)
+            )
 
-
+        
+@dataclass(frozen=True)
 class Settings:
     RSI_WINDOW: int = 14
     ROC_WINDOW: int = 20
