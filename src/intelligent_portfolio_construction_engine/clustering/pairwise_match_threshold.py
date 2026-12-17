@@ -65,9 +65,17 @@ class PairwiseMatchThresholdEstimator:
 
             previous_centroid = previous_sample.mean(axis=0)
             current_centroid = current_sample.mean(axis=0)
+            previous_median = np.median(previous_sample, axis=0)
+            current_median = np.median(current_sample, axis=0)
 
-            null_distances[index] = np.linalg.norm(
+            centroid_distance = np.linalg.norm(
                 (previous_centroid - current_centroid) / scale
+            )
+            median_distance = np.linalg.norm(
+                (previous_median - current_median) / scale
+            )
+            null_distances[index] = float(
+                np.sqrt((centroid_distance**2 + median_distance**2) / 2.0)
             )
 
         return MatchThreshold(

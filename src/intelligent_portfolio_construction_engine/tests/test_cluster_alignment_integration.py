@@ -235,3 +235,41 @@ def test_merge_detection(
     assert event.old_cluster_ids == (0, 1)
     assert event.new_cluster_ids == (2,)
     assert event.shared_assets == 2
+
+
+def test_alignment_uses_both_centroid_and_median_profiles(reference_scale):
+    previous = make_profile(0, 0.0)
+    current = make_profile(1, 0.0)
+    current = ClusterProfile(
+        cluster_id=1,
+        asset_count=2,
+        centroid={feature: 0.0 for feature in FEATURE_COLUMNS},
+        median_profile={feature: 1.0 for feature in FEATURE_COLUMNS},
+    )
+    estimator = FakeThresholdEstimator(threshold_95=0.5, threshold_99=0.75)
+
+    result = run_alignment(
+        previous_profiles=[previous],
+        current_profiles=[current],
+        reference_scale=reference_scale,
+        threshold_estimator=estimator,
+    )
+
+    assert {match.match_status for match in result.matches} == {"new", "retired"}
+
+
+def test_missing_median_feature_is_rejected(reference_scale):
+    profile = make_profile(0, 0.0)
+    profile = ClusterProfile(
+        cluster_id=0,
+        asset_count=2,
+        centroid=profile.centroid,
+        median_profile={feature: 0.0 for feature in FEATURE_COLUMNS[:-1]},
+    )
+
+    with pytest.raises(ValueError, match="Missing median profile feature"):
+        ClusterAlignmentEngine().align(
+            previous_profiles=[profile],
+            current_profiles=[],
+            reference_scale=reference_scale,
+        )

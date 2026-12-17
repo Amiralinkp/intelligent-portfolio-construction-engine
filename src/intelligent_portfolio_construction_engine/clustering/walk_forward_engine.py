@@ -139,7 +139,6 @@ class WalkForwardEngine:
                     self._assign_snapshots(
                         baseline,
                         artifact,
-                        cluster_mapping,
                     )
                 )
 
@@ -159,7 +158,6 @@ class WalkForwardEngine:
                     self._assign_snapshots(
                         forward_data,
                         artifact,
-                        cluster_mapping,
                     )
                 )
 
@@ -374,32 +372,15 @@ class WalkForwardEngine:
         self,
         data: pd.DataFrame,
         artifact: ClusteringModelArtifact,
-        cluster_mapping: dict[int, int],
     ) -> pd.DataFrame:
         result = data.copy()
 
-        features = result.loc[
-            :, list(self.feature_columns)
-        ]
+        features = result.loc[:, list(self.feature_columns)]
 
-        raw_labels = artifact.predict(features)
+        assignments = artifact.predict_with_ids(features)
 
-        missing_ids = set(raw_labels.unique()) - set(
-            cluster_mapping
-        )
-
-        if missing_ids:
-            raise RuntimeError(
-                f"Missing cluster mappings: {sorted(missing_ids)}"
-            )
-
-        result["raw_cluster_id"] = raw_labels.to_numpy()
-
-        result["cluster_id"] = [
-            cluster_mapping[int(label)]
-            for label in raw_labels
-        ]
-
+        result["raw_cluster_id"] = assignments["raw_cluster_id"].to_numpy()
+        result["cluster_id"] = assignments["cluster_id"].to_numpy()
         result["model_version"] = artifact.model_version
 
         return result

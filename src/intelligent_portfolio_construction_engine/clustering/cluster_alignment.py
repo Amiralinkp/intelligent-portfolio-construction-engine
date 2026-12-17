@@ -7,6 +7,7 @@ from intelligent_portfolio_construction_engine.clustering.cluster_membership imp
 )
 from intelligent_portfolio_construction_engine.clustering.cluster_profiling import (
     FEATURE_COLUMNS,
+    normalized_profile_distance,
 )
 from intelligent_portfolio_construction_engine.models.cluster_alignment_result import (
     ClusterAlignmentResult,
@@ -123,6 +124,16 @@ class ClusterAlignmentEngine:
                         f"Non-finite centroid value: {feature}"
                     )
 
+                if feature not in profile.median_profile:
+                    raise ValueError(
+                        f"Missing median profile feature: {feature}"
+                    )
+
+                if not np.isfinite(profile.median_profile[feature]):
+                    raise ValueError(
+                        f"Non-finite median profile value: {feature}"
+                    )
+
     @staticmethod
     def _validate_reference_scale(
         reference_scale: pd.Series,
@@ -147,43 +158,23 @@ class ClusterAlignmentEngine:
         current_profiles: list[ClusterProfile],
         reference_scale: pd.Series,
     ) -> np.ndarray:
-        scale = reference_scale.loc[list(FEATURE_COLUMNS)].to_numpy(dtype=float)
+        costs = np.empty((len(previous_profiles), len(current_profiles)))
 
-        if not np.isfinite(scale).all() or (scale <= 0).any():
-            raise ValueError("Reference scale must contain finite positive values.")
-
-        previous = np.array(
-            [
-                [profile.centroid[feature] for feature in FEATURE_COLUMNS]
-                for profile in previous_profiles
-            ],
-            dtype=float,
-        )
-
-        current = np.array(
-            [
-                [profile.centroid[feature] for feature in FEATURE_COLUMNS]
-                for profile in current_profiles
-            ],
-            dtype=float,
-        )
-
-        if not np.isfinite(previous).all() or not np.isfinite(current).all():
-            raise ValueError("Cluster centroids must contain finite values.")
-
-        normalized_previous = previous / scale
-        normalized_current = current / scale
-
-        costs = np.linalg.norm(
-            normalized_previous[:, None, :]
-            - normalized_current[None, :, :],
-            axis=2,
-        )
+        for row, previous in enumerate(previous_profiles):
+            for column, current in enumerate(current_profiles):
+                costs[row, column] = normalized_profile_distance(
+                    previous.centroid,
+                    current.centroid,
+                    previous.median_profile,
+                    current.median_profile,
+                    reference_scale,
+                )
 
         if not np.isfinite(costs).all():
             raise ValueError("Cost matrix contains non-finite values.")
 
         return costs
+
     @staticmethod
     def _build_threshold_matrices(
         previous_profiles,

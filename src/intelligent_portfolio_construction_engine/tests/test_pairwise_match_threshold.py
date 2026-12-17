@@ -214,3 +214,14 @@ def test_larger_samples_produce_smaller_threshold(
         large_threshold.threshold_95
         < small_threshold.threshold_95
     )
+
+
+def test_threshold_estimator_returns_finite_profile_thresholds(
+    estimator, feature_samples, reference_scale
+):
+    previous, current = feature_samples
+    result = estimator.estimate(previous, current, reference_scale)
+
+    assert np.isfinite(result.threshold_95)
+    assert np.isfinite(result.threshold_99)
+    assert 0 < result.threshold_95 <= result.threshold_99
